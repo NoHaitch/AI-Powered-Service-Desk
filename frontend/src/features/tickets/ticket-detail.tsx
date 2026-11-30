@@ -2,7 +2,6 @@ import { RiCheckLine, RiUserLine } from '@remixicon/react'
 
 import { ActionLink, PageHeading, PriorityBadge, StatusBadge } from '@/app/ui'
 import type { Persona } from '@/features/auth/preview-personas'
-import { services } from '@/features/catalog/catalog-model'
 import { TriageForm } from '@/features/incidents/triage-form'
 import { savePreviewTriage } from '@/features/incidents/incident-fixtures'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/components/ui/alert'
@@ -17,7 +16,7 @@ export function TicketDetail({ ticket, persona }: { ticket: PreviewTicket; perso
   const incident = ticket.source.kind === 'incident' ? ticket.source.incident : undefined
   const assignee = ticket.status === 'inProgress' && ticket.assigneeId ? personaName(ticket.assigneeId) : undefined
   const request = ticket.source.kind === 'request' ? ticket.source.request : undefined
-  const requestFields = services.find(({ id }) => id === request?.serviceId)?.fields ?? []
+  const requestFields = Object.keys(request?.details ?? {}).map((id) => ({ id, label: id }))
   const details = requestFields.flatMap(({ id, label }) => {
     const value = request?.details?.[id]
     return value ? [{ id, label, value }] : []

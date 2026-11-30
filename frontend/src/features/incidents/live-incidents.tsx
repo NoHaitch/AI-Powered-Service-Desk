@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { RiArrowLeftLine, RiFileAddLine } from '@remixicon/react'
 
 import { ActionLink, PageHeading, PriorityBadge, StatusBadge } from '@/app/ui'
+import { TicketTypeLinks } from '@/features/catalog/request-tracking'
+import { TicketPeople } from '@/features/account/profile-avatar'
+import { TicketAttachments } from '@/features/attachments/attachments'
 import { errorMessage, protectedRead, protectedWrite } from '@/features/auth/client'
 import { Alert, AlertTitle } from '@/shared/components/ui/alert'
 import { Badge } from '@/shared/components/ui/badge'
@@ -69,6 +72,7 @@ export function LiveIncidents({ actor, staff = false }: { actor: string; staff?:
       <PageHeading title={staff ? 'L1 intake queue' : 'My Tickets'}
         description={staff ? 'Review new incidents in the order they arrived.' : 'Track the incidents you reported.'}
         actions={!staff && <ActionLink href="/portal/incidents/new"><RiFileAddLine /> Report an incident</ActionLink>} />
+      {!staff && <TicketTypeLinks />}
       <Card>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -135,6 +139,8 @@ export function LiveIncident({ id, actor, staff }: { id: string; actor: string; 
               </div>
               <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{item.description}</p>
               <p className="text-sm text-muted-foreground">Updated {date(item.updated_at)}</p>
+              <TicketPeople endpoint={endpoint} actor={actor} />
+              <TicketAttachments endpoint={endpoint} actor={actor} />
             </CardContent>
           </Card>
           {staff && 'queue' in item && item.status === 'new' && <TriageForm save={async (impact, urgency) => {

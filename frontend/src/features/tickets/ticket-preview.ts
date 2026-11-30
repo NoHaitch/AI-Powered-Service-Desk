@@ -1,6 +1,5 @@
 import { personas, type Persona } from '@/features/auth/preview-personas'
-import type { ServiceRequest } from '@/features/catalog/catalog-model'
-import { services } from '@/features/catalog/catalog-model'
+import type { Service, ServiceRequest } from '@/features/catalog/catalog-model'
 import { readRequests } from '@/features/catalog/request-fixtures'
 import { readIncidents } from '@/features/incidents/incident-fixtures'
 import { canViewIncident, intakeQueue, type Incident, type Priority } from '@/features/incidents/incident-model'
@@ -54,7 +53,7 @@ function incidentTicket(incident: Incident): PreviewTicket {
   }
 }
 
-function requestTicket(request: ServiceRequest): PreviewTicket {
+function requestTicket(request: ServiceRequest, services: readonly Service[]): PreviewTicket {
   const service = services.find(({ id }) => id === request.serviceId)
   return {
     ...request, source: { kind: 'request', request }, priority: null, status: 'submitted',
@@ -63,8 +62,8 @@ function requestTicket(request: ServiceRequest): PreviewTicket {
   }
 }
 
-export function readTickets() {
-  return [...readIncidents().map(incidentTicket), ...readRequests().map(requestTicket)]
+export function readTickets(services: readonly Service[] = []) {
+  return [...readIncidents().map(incidentTicket), ...readRequests().map((request) => requestTicket(request, services))]
 }
 
 export function canViewTicket(ticket: PreviewTicket, persona: Persona) {

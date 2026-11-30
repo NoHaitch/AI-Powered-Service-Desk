@@ -1,9 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { RiArrowDownLine, RiArrowLeftLine, RiArrowRightLine, RiTimeLine } from '@remixicon/react'
 
 import { BrowseFilters } from '@/app/browse-filters'
 import { ActionLink, PageHeading } from '@/app/ui'
-import type { Persona } from '@/features/auth/preview-personas'
+import { ApiError, errorMessage, protectedRead, protectedWrite } from '@/features/auth/client'
+import { AttachmentPicker } from '@/features/attachments/attachments'
+import { useAttachmentSelection } from '@/features/attachments/use-attachment-selection'
 import { Alert, AlertTitle } from '@/shared/components/ui/alert'
 import { Badge } from '@/shared/components/ui/badge'
 import { Button } from '@/shared/components/ui/button'
@@ -11,10 +13,25 @@ import { Card, CardContent, CardHeader } from '@/shared/components/ui/card'
 import { DeskSelect } from '@/shared/components/ui/desk-select'
 import { Input } from '@/shared/components/ui/input'
 import { Textarea } from '@/shared/components/ui/textarea'
-import { isFieldRequired, services, validateRequest, validateServiceFields, type Service } from './catalog-model'
-import { submitRequest } from './request-fixtures'
+import { Spinner } from '@/shared/components/ui/spinner'
+import { requestError, requiredFields, type ServiceDetail, type ServiceSummary } from './catalog-api'
 
-const categories = [...new Set(services.map(({ category }) => category))].sort()
+function useCatalog<T>(path: string, actor: string) {
+  const [response, setResponse] = useState<{ data?: T; error?: string }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void protectedRead<T>(path, actor, controller.signal).then(
+      (data) => { if (!controller.signal.aborted) setResponse({ data }) },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setResponse({
+          error: error instanceof ApiError && error.status === 404 ? 'Service unavailable.' : errorMessage(error),
+        })
+      },
+    )
+    return () => controller.abort()
+  }, [path, actor])
+  return response
+}
 
 function ProcessingEstimate({ estimate }: { estimate: string }) {
   return (
@@ -26,9 +43,15 @@ function ProcessingEstimate({ estimate }: { estimate: string }) {
   )
 }
 
-export function ServiceCatalog() {
+export function ServiceCatalog({ actor }: { actor: string }) {
+  const result = useCatalog<ServiceSummary[]>('/api/v1/catalog', actor)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
+  if (!result) return <Spinner aria-label="Loading services" />
+  if (!result.data) return <Alert variant="destructive"><AlertTitle>{result.error}</AlertTitle></Alert>
+
+  const services = result.data
+  const categories = [...new Set(services.map(({ category }) => category))].sort()
   const needle = query.trim().toLowerCase()
   const results = services.filter((service) => (!category || service.category === category)
     && `${service.title} ${service.description} ${service.category}`.toLowerCase().includes(needle))
@@ -57,31 +80,74 @@ export function ServiceCatalog() {
   )
 }
 
-export function RequestForm({ service, persona }: { service: Service; persona: Persona }) {
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [selections, setSelections] = useState<Record<string, string>>({})
-  const [failure, setFailure] = useState(false)
-  const submitted = useRef(false)
+export function ServiceRequestPage({ slug, actor }: { slug: string; actor: string }) {
+  const result = useCatalog<ServiceDetail>(`/api/v1/catalog/${encodeURIComponent(slug)}`, actor)
+  if (!result) return <Spinner aria-label="Loading service" />
+  if (!result.data) return <Alert variant="destructive"><AlertTitle>{result.error}</AlertTitle></Alert>
+  return <RequestForm key={slug} service={result.data} actor={actor} />
+}
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+function RequestForm({ service: initialService, actor }: { service: ServiceDetail; actor: string }) {
+  const [service, setService] = useState(initialService)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [stale, setStale] = useState(false)
+  const attachments = useAttachmentSelection(actor)
+  const indonesian = navigator.language.split('-')[0] === 'id'
+  const schema = service.form_schema
+  const required = requiredFields(schema, values)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitted.current) return
-    const form = new FormData(event.currentTarget)
-    const item = String(form.get('item') ?? '')
-    const justification = String(form.get('justification') ?? '')
-    const validation = validateRequest(item, justification)
-    const input = Object.fromEntries(form)
-    const extra = validateServiceFields(service, input)
-    setErrors({ ...validation.errors, ...extra.errors })
-    setFailure(false)
-    if (validation.errors.item || validation.errors.justification || Object.keys(extra.errors).length) return
-    const request = submitRequest(persona, service, item, justification, input)
-    if (!request) {
-      setFailure(true)
+    if (busy || stale) return
+    if (attachments.blocked) {
+      setFailure(attachments.waitMessage)
       return
     }
-    submitted.current = true
-    window.location.assign(`/portal/tickets/${request.id}?result=requested`)
+    if ([...required].some((field) => !values[field]?.trim())) {
+      setFailure(indonesian ? 'Isi semua kolom wajib.' : 'Complete all required fields.')
+      return
+    }
+    setBusy(true)
+    setFailure('')
+    try {
+      const saved = await protectedWrite<{ id: string }>('/api/v1/service-requests', actor, {
+        service_slug: service.id,
+        form_version: service.form_version,
+        answers: values,
+        attachment_ids: attachments.ids,
+      })
+      window.location.assign(`/portal/requests/${saved.id}?result=submitted`)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setStale(true)
+        setFailure(indonesian ? 'Formulir berubah. Muat ulang untuk memakai versi terbaru.' : 'This form changed. Reload to use the current version.')
+      } else {
+        setFailure(requestError(error))
+      }
+      setBusy(false)
+    }
+  }
+
+  async function reloadForm() {
+    setBusy(true)
+    try {
+      const current = await protectedRead<ServiceDetail>(`/api/v1/catalog/${encodeURIComponent(service.id)}`, actor)
+      setValues((previous) => Object.fromEntries(Object.entries(previous).filter(([key, value]) => {
+        const field = current.form_schema.properties[key]
+        const old = schema.properties[key]
+        return field && old && field.title === old.title && field.format === old.format &&
+          (!field.enum || field.enum.includes(value))
+      })))
+      setService(current)
+      setStale(false)
+      setFailure('')
+    } catch (error) {
+      setFailure(requestError(error))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -109,50 +175,44 @@ export function RequestForm({ service, persona }: { service: Service; persona: P
             {service.preparation.map((item) => <li key={item}>{item}</li>)}
           </ul>
         </div>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          After submission, you can find the preview request in My Tickets in this browser tab.
-        </p>
       </section>
       <Card className="border border-border shadow-none ring-0">
         <CardHeader>
           <h2 id="request-form" tabIndex={-1} className="scroll-mt-6 text-lg font-semibold">Request form</h2>
-          <p className="text-xs text-muted-foreground">Preview estimate after required details and any approvals are in place.</p>
+          <p className="text-xs text-muted-foreground">The processing estimate starts after required details and any approvals are in place.</p>
         </CardHeader>
         <CardContent>
-          <form aria-labelledby="request-form" className="space-y-4" onSubmit={submit} noValidate>
-            {failure && <Alert variant="destructive"><AlertTitle>Could not save the request in this tab. Try again.</AlertTitle></Alert>}
-            <label className="filter-label">{service.field} <Input name="item" required aria-invalid={!!errors.item} aria-describedby={errors.item ? 'item-error' : undefined} /></label>
-            {errors.item && <p id="item-error" role="alert" className="text-sm text-destructive">{errors.item}</p>}
-            <div className="grid gap-4 sm:grid-cols-2">
-              {service.fields.map((field) => {
-                const required = isFieldRequired(field, selections)
-                const error = errors[field.id]
-                const errorId = `request-${field.id}-error`
-                const props = { name: field.id, required, 'aria-invalid': !!error, 'aria-describedby': error ? errorId : undefined }
-                return (
-                  <div key={field.id} className="space-y-1">
-                    <label className="filter-label">
-                      <span>{field.label}{!required && <span className="font-normal text-muted-foreground"> (optional)</span>}</span>
-                      {field.type === 'select' ? (
-                        <DeskSelect {...props} className="aria-invalid:border-destructive"
-                          onChange={(event) => setSelections({ ...selections, [field.id]: event.target.value })}>
-                          <option value="">Select an option</option>
-                          {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
-                        </DeskSelect>
-                      ) : <Input {...props} type={field.type} />}
-                    </label>
-                    {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}</p>}
-                  </div>
-                )
-              })}
-            </div>
-            <label className="filter-label">Business justification
-              <Textarea name="justification" required rows={5} aria-invalid={!!errors.justification}
-                aria-describedby={errors.justification ? 'request-hint justification-error' : 'request-hint'} />
-            </label>
-            <p id="request-hint" className="text-sm text-muted-foreground">{service.hint} Use synthetic information only.</p>
-            {errors.justification && <p id="justification-error" role="alert" className="text-sm text-destructive">{errors.justification}</p>}
-            <Button type="submit">Submit preview request</Button>
+          <form aria-labelledby="request-form" className="space-y-4" onSubmit={submit}>
+            {schema['x-field-order'].map((id) => {
+              const field = schema.properties[id]
+              const props = {
+                name: id, required: required.has(id), value: values[id] ?? '', disabled: busy || stale,
+                onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+                  setValues({ ...values, [id]: event.target.value })
+                },
+              }
+              return <label className="filter-label" key={id}>
+                <span>{field.title}{!required.has(id) && <span className="font-normal text-muted-foreground"> (optional)</span>}</span>
+                {field.enum ? <DeskSelect {...props}>
+                  <option value="">Select an option</option>
+                  {field.enum.map((option) => <option key={option} value={option}>{option}</option>)}
+                </DeskSelect> : field['x-widget'] === 'textarea' ? (
+                  <Textarea {...props} rows={5} minLength={field.minLength} maxLength={field.maxLength} />
+                ) : (
+                  <Input {...props} type={field.format === 'date' ? 'date' : 'text'}
+                    minLength={field.minLength} maxLength={field.maxLength} />
+                )}
+                {field.description && <span className="font-normal text-muted-foreground">{field.description}</span>}
+              </label>
+            })}
+            <AttachmentPicker selection={attachments} disabled={busy || stale} />
+            {failure && <Alert variant="destructive"><AlertTitle>{failure}</AlertTitle></Alert>}
+            {stale && <Button type="button" variant="outline" disabled={busy} onClick={() => void reloadForm()}>
+              {indonesian ? 'Muat ulang formulir' : 'Reload form'}
+            </Button>}
+            <Button type="submit" disabled={busy || stale || attachments.transferring}>
+              {indonesian ? (busy ? 'Mengirim…' : 'Ajukan permintaan') : (busy ? 'Submitting…' : 'Submit request')}
+            </Button>
           </form>
         </CardContent>
       </Card>

@@ -1,4 +1,4 @@
-import { services, type Service } from '@/features/catalog/catalog-model'
+import type { Service } from '@/features/catalog/catalog-model'
 
 export type Article = {
   id: string
@@ -10,7 +10,7 @@ export type Article = {
   service?: Service['id']
 }
 
-export function readArticle(id: string, source: string): Article {
+export function readArticle(id: string, source: string, serviceIds?: ReadonlySet<string>): Article {
   const header = /^---\r?\n([\s\S]+?)\r?\n---\r?\n/.exec(source)
   if (!header) throw new Error(`Missing article metadata for ${id}.`)
 
@@ -31,9 +31,10 @@ export function readArticle(id: string, source: string): Article {
   if (!title || !category || !summary || !body) throw new Error(`Incomplete article for ${id}.`)
 
   const serviceId = metadata.get('service')
-  const service = services.find(({ id }) => id === serviceId)?.id
-  if (serviceId && !service) throw new Error(`Unknown catalog service for ${id}.`)
-  return { id, title, category, summary, updated, body, service }
+  if (serviceId && (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(serviceId) || (serviceIds && !serviceIds.has(serviceId)))) {
+    throw new Error(`Unknown catalog service for ${id}.`)
+  }
+  return { id, title, category, summary, updated, body, service: serviceId }
 }
 
 export type MarkdownBlock =

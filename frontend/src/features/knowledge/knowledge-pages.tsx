@@ -4,21 +4,21 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BrowseFilters } from '@/app/browse-filters'
 import { supportContact } from '@/app/support-contact'
 import { ActionLink, PageHeading } from '@/app/ui'
+import { ApiError, errorMessage, protectedRead } from '@/features/auth/client'
 import type { Persona } from '@/features/auth/preview-personas'
 import { Alert, AlertTitle } from '@/shared/components/ui/alert'
 import { Badge } from '@/shared/components/ui/badge'
 import { Button } from '@/shared/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/shared/components/ui/card'
+import { Card, CardContent } from '@/shared/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/shared/components/ui/dialog'
 import { Input } from '@/shared/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/shared/components/ui/sheet'
 import { Textarea } from '@/shared/components/ui/textarea'
 import { ArticleMarkdown } from './article-markdown'
-import { articles } from './knowledge-articles'
+import { Spinner } from '@/shared/components/ui/spinner'
 import { readMarkdown, type Article } from './knowledge-markdown'
 import { editDraft, readDraft } from './knowledge-preview'
 
-const categories = [...new Set(articles.map(({ category }) => category))].sort()
 const pageSize = 10
 const searchDelay = 300
 const articleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
@@ -27,57 +27,68 @@ function ArticleUpdated({ updated }: { updated: string }) {
   return <span>Last updated <time dateTime={updated}>{articleDate.format(new Date(updated))}</time></span>
 }
 
-export function KnowledgeList({ manager }: { manager?: Persona }) {
+type SearchResults = {
+  articles: Omit<Article, 'body' | 'service'>[]
+  categories: string[]
+  total: number
+}
+
+function useKnowledge<T>(path: string, actor: string) {
+  const [response, setResponse] = useState<{ path: string; data?: T; error?: string }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void protectedRead<T>(path, actor, controller.signal).then(
+      (data) => { if (!controller.signal.aborted) setResponse({ path, data }) },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setResponse({
+          path,
+          error: error instanceof ApiError && error.status === 404 ? 'Article unavailable.' : errorMessage(error),
+        })
+      },
+    )
+    return () => controller.abort()
+  }, [path, actor])
+  return { current: response?.path === path ? response : undefined, previous: response?.data }
+}
+
+export function KnowledgeList({ actor }: { actor: string }) {
   const [query, setQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [category, setCategory] = useState('')
   const [page, setPage] = useState(1)
-  const searchText = query.trim().toLowerCase()
+  const searchText = query.trim()
 
   useEffect(() => {
-    if (manager || searchText === appliedQuery) return
+    if (searchText === appliedQuery) return
     const timeout = window.setTimeout(() => {
       setAppliedQuery(searchText)
       setPage(1)
     }, searchDelay)
     return () => window.clearTimeout(timeout)
-  }, [appliedQuery, manager, searchText])
+  }, [appliedQuery, searchText])
 
-  const needle = manager ? searchText : appliedQuery
-  const shown = articles.filter((article) => (!category || article.category === category)
-    && `${article.title} ${article.summary} ${article.body} ${article.category}`.toLowerCase().includes(needle))
-  const pages = Math.ceil(shown.length / pageSize)
+  const params = new URLSearchParams({ q: appliedQuery, category, page: String(page) })
+  const { current, previous } = useKnowledge<SearchResults>(`/api/v1/knowledge?${params}`, actor)
+  const rows = current?.data?.articles ?? []
+  const total = current?.data?.total ?? 0
+  const pages = Math.ceil(total / pageSize)
   const first = (page - 1) * pageSize
-  const rows = shown.slice(first, first + pageSize)
   return (
-    <div className={manager ? 'space-y-5' : 'mx-auto w-full max-w-3xl space-y-5'}>
-      <PageHeading title={manager ? 'Manage knowledge' : 'Knowledge base'}
-        description={manager ? 'Review published fixture articles and edit local drafts.' : 'Find troubleshooting guides and instructions for common IT requests.'} />
-      <BrowseFilters query={query} category={category} categories={categories} onQuery={setQuery} onCategory={(value) => {
+    <div className="mx-auto w-full max-w-3xl space-y-5">
+      <PageHeading title="Guides" description="Find troubleshooting guides and instructions for common IT requests." />
+      <BrowseFilters query={query} category={category} categories={previous?.categories ?? []} onQuery={setQuery} onCategory={(value) => {
         setCategory(value)
         setPage(1)
       }} />
-      <p aria-live="polite" className="text-sm text-muted-foreground">
-        {!manager && pages > 1 ? `Showing ${first + 1}–${first + rows.length} of ` : ''}
-        {shown.length} {shown.length === 1 ? 'article' : 'articles'}
-      </p>
-      {shown.length === 0 ? (
+      {current?.data && <p aria-live="polite" className="text-sm text-muted-foreground">
+        {pages > 1 ? `Showing ${first + 1}–${first + rows.length} of ` : ''}
+        {total} {total === 1 ? 'article' : 'articles'}
+      </p>}
+      {!current ? <Spinner aria-label="Loading knowledge articles" /> : current.error ? (
+        <Alert variant="destructive"><AlertTitle>{current.error}</AlertTitle></Alert>
+      ) : rows.length === 0 ? (
         <p className="rounded-2xl border bg-card p-6 text-sm text-muted-foreground">No articles match your filters.</p>
-      ) : manager ? <div className="grid gap-4 sm:grid-cols-2">
-        {shown.map((article) => (
-          <Card key={article.id}>
-            <CardHeader>
-              <div className="flex flex-wrap gap-2"><Badge variant="outline">{article.category}</Badge>
-                {readDraft(manager, article) && <Badge>Draft saved</Badge>}</div>
-              <h2 className="mt-2 text-lg font-bold">{article.title}</h2>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">{article.summary}</p>
-              <ActionLink variant="outline" href={`/workspace/knowledge/${article.id}`}>Edit draft</ActionLink>
-            </CardContent>
-          </Card>
-        ))}
-      </div> : (
+      ) : (
         <ul aria-label="Knowledge articles" className="divide-y divide-border border-y border-border">
           {rows.map((article) => (
             <li key={article.id} className="space-y-1 py-4">
@@ -95,7 +106,7 @@ export function KnowledgeList({ manager }: { manager?: Persona }) {
           ))}
         </ul>
       )}
-      {!manager && pages > 1 && (
+      {pages > 1 && (
         <nav aria-label="Knowledge results pagination" className="flex flex-wrap items-center gap-3">
           <Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
           <span className="text-sm text-muted-foreground">Page {page} of {pages}</span>
@@ -106,7 +117,16 @@ export function KnowledgeList({ manager }: { manager?: Persona }) {
   )
 }
 
-export function KnowledgeArticle({ article }: { article: Article }) {
+export function KnowledgeArticle({ slug, actor }: { slug: string; actor: string }) {
+  const { current } = useKnowledge<Omit<Article, 'service'> & { service: Article['service'] | null }>(
+    `/api/v1/knowledge/${encodeURIComponent(slug)}`, actor,
+  )
+  if (!current) return <Spinner aria-label="Loading article" />
+  if (!current.data) return <Alert variant="destructive"><AlertTitle>{current.error}</AlertTitle></Alert>
+  return <RenderedKnowledgeArticle article={{ ...current.data, service: current.data.service ?? undefined }} />
+}
+
+function RenderedKnowledgeArticle({ article }: { article: Article }) {
   const [outlineOpen, setOutlineOpen] = useState(false)
   const selectedHeading = useRef<string | null>(null)
   const blocks = readMarkdown(article.body)
@@ -132,7 +152,7 @@ export function KnowledgeArticle({ article }: { article: Article }) {
     <div className="mx-auto w-full max-w-3xl space-y-6">
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card py-2 dark:bg-background">
         <ActionLink href="/portal/knowledge" variant="ghost">
-          <RiArrowLeftLine aria-hidden="true" /> Back to knowledge base
+          <RiArrowLeftLine aria-hidden="true" /> Back to Guides
         </ActionLink>
         {headings.length > 0 && (
           <Sheet open={outlineOpen} onOpenChange={setOutlineOpen} onOpenChangeComplete={finishNavigation}>

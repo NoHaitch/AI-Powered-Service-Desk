@@ -45,7 +45,7 @@ export function InformationPage({ help = false }: { help?: boolean }) {
                   </h2>
                   <ul className="list-disc space-y-1 pl-5">
                     <li>Report a VPN outage, flag it for prompt review, and track the incident as L1 assesses it.</li>
-                    <li>Explore the service catalog or look up instructions in the knowledge base.</li>
+                    <li>Explore the service catalog or look up instructions in Guides.</li>
                     <li>Review incoming reports as an L1 agent and record the impact, urgency, and resulting priority.</li>
                   </ul>
                 </CardContent>

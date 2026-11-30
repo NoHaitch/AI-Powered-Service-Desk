@@ -1,6 +1,6 @@
 import type { Persona } from '@/features/auth/preview-personas'
 import { isRecord, readPreview, writePreview } from '@/shared/lib/preview-storage'
-import { services, validateRequest, validateServiceFields, type Service, type ServiceRequest } from './catalog-model'
+import { validateRequest, validateServiceFields, type Service, type ServiceRequest } from './catalog-model'
 
 const key = 'service-desk.preview.requests.v1'
 const seed: ServiceRequest[] = [{
@@ -9,7 +9,7 @@ const seed: ServiceRequest[] = [{
 }]
 
 function isRequest(value: unknown): value is ServiceRequest {
-  return isRecord(value) && services.some(({ id }) => id === value.serviceId)
+  return isRecord(value) && typeof value.serviceId === 'string'
     && ['id', 'requesterId', 'item', 'justification'].every((field) => typeof value[field] === 'string')
     && typeof value.createdAt === 'string' && Number.isFinite(Date.parse(value.createdAt))
     && (value.details === undefined || (isRecord(value.details) && Object.values(value.details).every((detail) => typeof detail === 'string')))

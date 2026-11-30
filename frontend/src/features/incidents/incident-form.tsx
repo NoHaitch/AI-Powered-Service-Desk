@@ -9,6 +9,8 @@ import { Checkbox } from '@/shared/components/ui/checkbox'
 import { Input } from '@/shared/components/ui/input'
 import { Label } from '@/shared/components/ui/label'
 import { Textarea } from '@/shared/components/ui/textarea'
+import { AttachmentPicker } from '@/features/attachments/attachments'
+import { useAttachmentSelection } from '@/features/attachments/use-attachment-selection'
 import { errorMessage, protectedWrite } from '@/features/auth/client'
 import { descriptionLimit, summaryLimit, validateIncident } from './incident-model'
 
@@ -19,6 +21,8 @@ export function IncidentForm({ actor }: { actor: string }) {
   const [errors, setErrors] = useState<{ summary?: string; description?: string }>({})
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const attachments = useAttachmentSelection(actor)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -31,10 +35,15 @@ export function IncidentForm({ actor }: { actor: string }) {
       event.currentTarget.querySelector<HTMLElement>(errors.summary ? '#summary' : '#description')?.focus()
       return
     }
+    if (attachments.blocked) {
+      setFailure(attachments.waitMessage)
+      return
+    }
     setBusy(true)
     try {
       const incident = await protectedWrite<{ id: string }>('/api/v1/incidents', actor, {
         summary: values.summary, description: values.description, prompt_review: values.promptReview,
+        attachment_ids: attachments.ids,
       })
       window.location.assign(`/portal/tickets/${incident.id}?result=created`)
     } catch (error) {
@@ -71,6 +80,7 @@ export function IncidentForm({ actor }: { actor: string }) {
                 {errors.description ?? `Use synthetic information only. Up to ${descriptionLimit.toLocaleString('en-US')} characters.`}
               </p>
             </div>
+            <AttachmentPicker selection={attachments} disabled={busy} />
             <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3">
               <Checkbox id="prompt-review" checked={promptReview} onCheckedChange={setPromptReview} aria-describedby="prompt-review-help" />
               <div>
@@ -80,7 +90,7 @@ export function IncidentForm({ actor }: { actor: string }) {
             </div>
           </CardContent>
           <CardFooter className="gap-2">
-            <Button type="submit" disabled={busy}><RiSendPlaneLine /> Submit incident</Button>
+            <Button type="submit" disabled={busy || attachments.transferring}><RiSendPlaneLine /> Submit incident</Button>
             <ActionLink href="/portal/tickets" variant="outline">Cancel</ActionLink>
           </CardFooter>
         </Card>
