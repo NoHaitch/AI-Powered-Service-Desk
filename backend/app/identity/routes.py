@@ -12,15 +12,15 @@ from uuid import UUID, uuid4
 from anyio.to_thread import run_sync
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pwdlib import PasswordHash
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.database import database_session
 from app.core.telemetry import logger
 from app.identity.limiter import Admission, Limiter, database_now
-from app.identity.models import RefreshCredential, RefreshFamily, User
+from app.identity.models import RefreshCredential, RefreshFamily, Role, User, UserRole
 from app.identity.security import (
     REFRESH_COOKIE,
     BrowserSecurity,
@@ -41,13 +41,39 @@ from app.identity.session import (
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 Session = Annotated[AsyncSession, Depends(database_session)]
 USERNAME = re.compile(r"[a-zA-Z0-9._-]{3,64}")
-MAX_LOGIN_BYTES = 4096
+MAX_CREDENTIAL_BODY_BYTES = 4096
 
 
-class Login(BaseModel):
+class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    username: Annotated[str, Field(max_length=128)]
     password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class Login(Credentials):
+    identifier: Annotated[str, Field(max_length=254)]
+
+
+class Registration(Credentials):
+    email: Annotated[str, Field(max_length=254)]
+    display_name: Annotated[str, Field(min_length=1, max_length=120)]
+    password: Annotated[str, Field(min_length=12, max_length=128)]
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def clean_display_name(cls, value: object) -> str:
+        if not isinstance(value, str) or any(ord(character) < 32 for character in value):
+            raise ValueError("Invalid display name.")
+        value.encode("utf-8")
+        return value.strip()
+
+    @field_validator("password")
+    @classmethod
+    def require_nonblank_password(cls, value: str) -> str:
+        if not any("A" <= char <= "Z" for char in value) or not any(
+            "0" <= char <= "9" for char in value
+        ):
+            raise ValueError("Password must contain an uppercase letter and a number.")
+        return value
 
 
 class Csrf(BaseModel):
@@ -69,6 +95,12 @@ class Passwords:
             raise HTTPException(503)
         async with self.workers:
             return await run_sync(self.hasher.verify, password, stored or self.dummy_hash)
+
+    async def hash(self, password: str) -> str:
+        if self.workers.locked():
+            raise HTTPException(503)
+        async with self.workers:
+            return await run_sync(self.hasher.hash, password)
 
 
 @dataclass(frozen=True, repr=False)
@@ -93,20 +125,93 @@ class Issued:
         )
 
 
-async def read_login(request: Request) -> Login:
+async def read_credentials[Form: Credentials](request: Request, schema: type[Form]) -> Form:
     if request.headers.get("content-type", "").split(";", 1)[0].lower() != "application/json":
         raise HTTPException(422)
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_LOGIN_BYTES:
+        if len(data) + len(chunk) > MAX_CREDENTIAL_BODY_BYTES:
             raise HTTPException(413)
         data.extend(chunk)
     try:
-        form = Login.model_validate(json.loads(data))
+        form = schema.model_validate(json.loads(data))
         form.password.encode("utf-8")
     except ValidationError, ValueError, RecursionError:
         raise HTTPException(422) from None
     return form
+
+
+EMAIL_LOCAL = re.compile(r"[a-z0-9_+%'-]+(?:\.[a-z0-9_+%'-]+)*")
+EMAIL_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def normalize_email(value: str) -> str:
+    submitted = value.strip()
+    if not submitted.isascii():
+        raise HTTPException(422)
+    address = submitted.lower()
+    local, _, domain = address.partition("@")
+    labels = domain.split(".")
+    if (
+        len(local) > 64
+        or not EMAIL_LOCAL.fullmatch(local)
+        or len(labels) < 2
+        or not all(EMAIL_LABEL.fullmatch(label) for label in labels)
+    ):
+        raise HTTPException(422)
+    return address
+
+
+def normalize_username(value: str) -> str:
+    submitted = value.strip()
+    if not USERNAME.fullmatch(submitted):
+        raise HTTPException(422)
+    return submitted.lower()
+
+
+@router.post(
+    "/register",
+    status_code=201,
+    response_model=Identity,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": Registration.model_json_schema()},
+            },
+        }
+    },
+)
+async def register(request: Request, db: Session) -> Identity:
+    settings: Settings = request.app.state.settings
+    security: BrowserSecurity = request.app.state.browser_security
+    limiter: Limiter = request.app.state.auth_limiter
+    passwords: Passwords = request.app.state.passwords
+
+    security.validate_origin(request)
+    source = security.source(request)
+    if request.headers.getlist("x-desk-request") != ["1"]:
+        raise HTTPException(403)
+    admission = await limiter.begin(UUID(request.state.request_id))
+    await admission.count("register:total", 30, settings.auth_admission_window_seconds)
+    await admission.count("register:source", 3, settings.auth_login_window_seconds, source)
+    form = await read_credentials(request, Registration)
+    email = normalize_email(form.email)
+    if email.rsplit(".", 1)[-1] == "invalid":
+        raise HTTPException(422)
+    password_hash = await passwords.hash(form.password)
+
+    async with db.begin():
+        await guarded_admission(db, admission)
+        result = await db.execute(
+            text("SELECT desk.register_employee_by_email(:email, :display_name, :password_hash)"),
+            {"email": email, "display_name": form.display_name, "password_hash": password_hash},
+        )
+        user_id = result.scalar_one()
+        if user_id is None:
+            raise HTTPException(409)
+        audit(db, request, "register", "success", user=user_id)
+    return Identity(id=user_id, display_name=form.display_name, roles=["employee"])
 
 
 @router.post(
@@ -139,11 +244,18 @@ async def login(request: Request, response: Response, db: Session) -> LoginResul
     await admission.count(
         "login:source", settings.auth_login_source, settings.auth_login_window_seconds, source
     )
-    form = await read_login(request)
-    submitted = form.username.strip()
-    if not USERNAME.fullmatch(submitted):
-        raise HTTPException(422)
-    name = submitted.lower()
+    form = await read_credentials(request, Login)
+    submitted = form.identifier.strip()
+    if "@" in submitted:
+        name = normalize_email(submitted)
+        identity_filter = User.email == name
+    else:
+        name = normalize_username(submitted)
+        identity_filter = (User.username == name) & exists(
+            select(UserRole.user_id)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(UserRole.user_id == User.id, Role.code == "administrator")
+        )
     await admission.count(
         "login:identity-source",
         settings.auth_login_identifier_source,
@@ -155,7 +267,7 @@ async def login(request: Request, response: Response, db: Session) -> LoginResul
         row = (
             await db.execute(
                 select(User.id, User.password_hash).where(
-                    User.username == name, User.disabled_at.is_(None)
+                    identity_filter, User.disabled_at.is_(None)
                 )
             )
         ).one_or_none()
@@ -183,7 +295,11 @@ async def login(request: Request, response: Response, db: Session) -> LoginResul
     async with db.begin():
         identity = await current_identity(db, row.id)
         stored = await db.scalar(select(User.password_hash).where(User.id == row.id))
-        if identity is None or stored != row.password_hash:
+        if (
+            identity is None
+            or stored != row.password_hash
+            or ("@" not in submitted and "administrator" not in identity.roles)
+        ):
             raise HTTPException(401)
         await guarded_admission(db, admission)
         now = await database_now(db)

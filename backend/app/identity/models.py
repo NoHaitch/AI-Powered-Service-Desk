@@ -22,6 +22,12 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("username", name="uq_users_username"),
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint(
+            """char_length(email) <= 254 AND email COLLATE "C" = lower(email COLLATE "C")
+            AND email COLLATE "C" ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'""",
+            name="ck_users_email",
+        ),
         CheckConstraint(
             """username COLLATE "C" ~ '^[a-z0-9._-]{3,64}$'""",
             name="ck_users_username",
@@ -31,7 +37,8 @@ class User(Base):
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    username: Mapped[str] = mapped_column(Text)
+    username: Mapped[str | None] = mapped_column(Text)
+    email: Mapped[str] = mapped_column(Text)
     display_name: Mapped[str] = mapped_column(Text)
     password_hash: Mapped[str] = mapped_column(Text, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

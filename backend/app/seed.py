@@ -96,6 +96,7 @@ def seed(session: Session, passwords: dict[str, str]) -> None:
             User(
                 id=user_id,
                 username=username,
+                email=f"{username}@example.invalid",
                 display_name=display_name,
                 password_hash=hasher.hash(passwords[username]),
                 disabled_at=datetime.now(UTC) if username in DISABLED_USERS else None,

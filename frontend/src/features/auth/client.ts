@@ -23,7 +23,7 @@ export class ApiError extends Error {
 
 const messages = {
   en: {
-    invalidLogin: 'The username or password is incorrect.',
+    invalidLogin: 'The sign-in details are incorrect.',
     expired: 'Your session has ended. Please sign in again.',
     forbidden: 'You do not have access to this action.',
     notFound: 'This incident could not be found.',
@@ -34,7 +34,7 @@ const messages = {
     uncertain: 'The result could not be confirmed. Check the current state before trying again.',
   },
   id: {
-    invalidLogin: 'Nama pengguna atau kata sandi salah.',
+    invalidLogin: 'Informasi masuk salah.',
     expired: 'Sesi Anda telah berakhir. Silakan masuk kembali.',
     forbidden: 'Anda tidak memiliki akses untuk melakukan tindakan ini.',
     notFound: 'Insiden ini tidak ditemukan.',
@@ -144,12 +144,12 @@ export function restoreSession(): Promise<Identity | null> {
   return restoring
 }
 
-export function signIn(username: string, password: string) {
+export function signIn(identifier: string, password: string) {
   return interactive(async () => {
     const response = await send(`${authRoot}/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ identifier, password }),
     })
     const result = await response.json() as Csrf & { user: Identity }
     csrf = result.csrf_token
@@ -190,9 +190,13 @@ export async function protectedRead<T>(path: string, actor: string, signal?: Abo
   }
 }
 
-export async function protectedWrite<T>(path: string, actor: string, form: object): Promise<T> {
+export async function protectedMutationToken(actor: string) {
   if ((await restoreSession())?.id !== actor) throw new ApiError(401)
-  const token = csrf ?? await getCsrf()
+  return csrf ?? await getCsrf()
+}
+
+export async function protectedWrite<T>(path: string, actor: string, form: object): Promise<T> {
+  const token = await protectedMutationToken(actor)
   const response = await send(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
@@ -207,4 +211,21 @@ export function homeForIdentity(identity: Identity) {
 
 export const roleLabels: Record<Role, string> = {
   employee: 'Employee', agent: 'Support agent', administrator: 'Administrator',
+}
+
+export async function registerEmployee(email: string, displayName: string, password: string) {
+  await send(`${authRoot}/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' },
+    body: JSON.stringify({ email, display_name: displayName, password }),
+  })
+}
+
+export function registrationError(error: unknown) {
+  if (error instanceof ApiError && error.status === 409) {
+    return globalThis.navigator?.language?.split('-')[0] === 'id'
+      ? 'Alamat email ini tidak tersedia.'
+      : 'This email address is unavailable.'
+  }
+  return errorMessage(error)
 }

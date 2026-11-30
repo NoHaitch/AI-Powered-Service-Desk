@@ -21,7 +21,7 @@ from app.identity.models import (
 )
 from app.identity.security import BrowserSecurity
 
-AuthAction = Literal["login", "refresh", "reuse", "logout"]
+AuthAction = Literal["login", "refresh", "reuse", "logout", "register"]
 Outcome = Literal["success", "denied", "unavailable"]
 
 
@@ -130,3 +130,10 @@ async def guarded_admission(session: AsyncSession, admission: Admission) -> None
     )
     if generation is None:
         raise HTTPException(503)
+
+
+async def require_employee(request: Request, db: AsyncSession) -> UUID:
+    identity = (await require_browser(request, db)).identity
+    if "employee" not in identity.roles:
+        raise HTTPException(403)
+    return identity.id

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { RiShieldCheckLine } from '@remixicon/react'
 
-import { PageHeading } from '@/app/ui'
+import { ActionLink, PageHeading } from '@/app/ui'
 import { Alert, AlertTitle } from '@/shared/components/ui/alert'
 import { Button } from '@/shared/components/ui/button'
 import { Card, CardContent } from '@/shared/components/ui/card'
@@ -22,7 +22,7 @@ export function LoginPage() {
     setBusy(true)
     setFailure('')
     try {
-      const identity = await signIn(String(form.get('username')), String(form.get('password')))
+      const identity = await signIn(String(form.get('identifier')), String(form.get('password')))
       window.location.replace(homeForIdentity(identity))
     } catch (error) {
       if (error instanceof ApiError && error.retryAfter) {
@@ -44,13 +44,15 @@ export function LoginPage() {
           <div className="space-y-2">
             <RiShieldCheckLine className="size-6 text-primary" aria-hidden="true" />
             <h2 className="text-2xl font-bold">Sign in to Service Desk</h2>
-            <p className="text-sm text-muted-foreground">Use your provisioned username and password.</p>
+            <p className="text-sm text-muted-foreground">Use your email and password. Administrators can also use their username.</p>
           </div>
+          {new URLSearchParams(window.location.search).get('registered') === '1' &&
+            <Alert><AlertTitle>Account created. Sign in to continue.</AlertTitle></Alert>}
           <form className="space-y-4" onSubmit={submit}>
             {failure && <Alert variant="destructive"><AlertTitle>{failure}</AlertTitle></Alert>}
             <div className="space-y-2">
-              <Label htmlFor="username">Username</Label>
-              <Input id="username" name="username" autoComplete="username" maxLength={128} required />
+              <Label htmlFor="identifier">Email or admin username</Label>
+              <Input id="identifier" name="identifier" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
@@ -60,6 +62,7 @@ export function LoginPage() {
               {busy && <Spinner aria-hidden="true" />} Sign in
             </Button>
           </form>
+          <ActionLink href="/register" variant="outline" className="w-full">Create an account</ActionLink>
         </CardContent>
       </Card>
     </div>

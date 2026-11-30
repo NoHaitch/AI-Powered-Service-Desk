@@ -17,7 +17,11 @@ class IncidentAuditEvent(Base):
             "(action = 'triaged' AND prior_status IS NOT NULL AND prior_status = 'new' "
             "AND resulting_status = 'triaged' AND impact IS NOT NULL AND urgency IS NOT NULL "
             "AND priority IS NOT NULL AND impact IN ('low', 'medium', 'high') "
-            "AND urgency IN ('low', 'medium', 'high') AND priority BETWEEN 1 AND 4)",
+            "AND urgency IN ('low', 'medium', 'high') AND priority BETWEEN 1 AND 4) OR "
+            "(prior_status IS NOT NULL AND impact IS NULL AND urgency IS NULL "
+            "AND priority IS NULL AND ((action = 'claimed' AND prior_status = 'triaged' "
+            "AND resulting_status = 'assigned') OR (action = 'resolved' "
+            "AND prior_status = 'assigned' AND resulting_status = 'resolved')))",
             name="ck_incident_audit_events_transition",
         ),
         Index("ix_incident_audit_events_ticket_time", "ticket_id", "occurred_at"),
@@ -44,7 +48,8 @@ class AuthAuditEvent(Base):
     __tablename__ = "auth_audit_events"
     __table_args__ = (
         CheckConstraint(
-            "action IN ('login', 'refresh', 'reuse', 'logout', 'revoke', 'limiter_recovery')",
+            "action IN ('login', 'refresh', 'reuse', 'logout', 'revoke', "
+            "'limiter_recovery', 'register')",
             name="ck_auth_audit_events_action",
         ),
         CheckConstraint(
