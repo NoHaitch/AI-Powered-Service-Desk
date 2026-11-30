@@ -1,0 +1,12 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+set $api http://backend:8000;
+proxy_pass $api$request_uri;
+proxy_set_header Host $http_host;
+proxy_set_header X-Desk-Client-Address $remote_addr;
+proxy_set_header X-Forwarded-For "";
+proxy_set_header Forwarded "";
+proxy_hide_header X-Content-Type-Options;
+proxy_connect_timeout 2s;
+proxy_read_timeout 10s;
+proxy_intercept_errors on;
+error_page 502 504 = @api_unavailable;

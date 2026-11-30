@@ -103,25 +103,39 @@ class AttachmentService:
         self, db: Session, object_id: UUID, actor: UUID, request_id: UUID, source: BinaryIO
     ) -> None:
         """Stage a bounded local source after its reservation has committed."""
+        row = self.stage_target(db, object_id, actor)
+        if row.state != "staged":
+            self.record_stage(db, row, actor, request_id, self.store(row, source))
+
+    def stage_target(self, db: Session, object_id: UUID, actor: UUID) -> AttachmentObject:
         # Prevent simultaneous decodes/writes for the same uploader across workers.
         db.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
             {"key": f"attachments:{actor}"},
         )
-        row = self._pending(db, object_id, actor)
-        if row.state == "staged":
-            return
+        return self._pending(db, object_id, actor)
+
+    def store(self, row: AttachmentObject, source: BinaryIO) -> StoredObject:
         # A prior process may have published bytes without committing the stage.
         self.storage.delete(row.storage_key)
-        stored = self.storage.write(
+        return self.storage.write(
             row.storage_key,
             source,
             row.byte_count,
             lambda file: validate_content(file, row.media_type, self.settings.max_image_pixels),
         )
+
+    def record_stage(
+        self,
+        db: Session,
+        row: AttachmentObject,
+        actor: UUID,
+        request_id: UUID,
+        stored: StoredObject,
+    ) -> None:
         row.sha256 = stored.digest
         row.state = "staged"
-        self._audit(db, object_id, actor, request_id, "staged")
+        self._audit(db, row.id, actor, request_id, "staged")
 
     def link(
         self,
@@ -181,10 +195,11 @@ class AttachmentService:
     def _discard(
         self, db: Session, row: AttachmentObject, actor: UUID | None, request_id: UUID, action: str
     ) -> None:
-        self.storage.delete(row.storage_key)
         row.expires_at = None
         row.state = "deleted"
         self._audit(db, row.id, actor, request_id, action)
+        db.flush()
+        self.storage.delete(row.storage_key)
 
     def cancel(self, db: Session, object_id: UUID, actor: UUID, request_id: UUID) -> None:
         self._discard(db, self._pending(db, object_id, actor), actor, request_id, "cancelled")

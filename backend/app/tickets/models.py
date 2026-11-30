@@ -3,7 +3,9 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
+    FetchedValue,
     ForeignKey,
     Index,
     Text,
@@ -27,13 +29,17 @@ class SupportQueue(Base):
     __tablename__ = "support_queues"
     __table_args__ = (
         UniqueConstraint("code", name="uq_support_queues_code"),
-        CheckConstraint("tier = 1", name="ck_support_queues_m1_tier"),
+        CheckConstraint(
+            "(code = 'fulfillment' AND tier IS NULL) OR "
+            "(code <> 'fulfillment' AND tier IS NOT NULL AND tier = 1)",
+            name="ck_support_queues_tier",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     code: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
-    tier: Mapped[int]
+    tier: Mapped[int | None]
 
 
 class QueueMembership(Base):
@@ -48,8 +54,13 @@ class Ticket(Base):
     __tablename__ = "tickets"
     __table_args__ = (
         UniqueConstraint("reference", name="uq_tickets_reference"),
-        CheckConstraint("kind = 'incident'", name="ck_tickets_m1_kind"),
-        CheckConstraint("reference ~ '^INC-[0-9]{6,19}$'", name="ck_tickets_reference"),
+        CheckConstraint(
+            "(kind = 'incident' AND reference ~ '^INC-[0-9]{6,19}$') OR "
+            "(kind = 'service_request' AND reference ~ '^REQ-[0-9]{6,19}$')",
+            name="ck_tickets_reference",
+        ),
+        UniqueConstraint("incident_id", name="uq_tickets_incident_id"),
+        UniqueConstraint("service_request_id", name="uq_tickets_service_request_id"),
         CheckConstraint(
             f"summary = btrim(summary, {TRIM_CHARS}) AND char_length(summary) BETWEEN 1 AND 120",
             name="ck_tickets_summary",
@@ -65,8 +76,8 @@ class Ticket(Base):
         Index("ix_tickets_queue_created_id", "queue_id", "created_at", "id"),
     )
 
-    id: Mapped[UUID] = mapped_column(
-        Uuid,
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    incident_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(
             "desk.incident_details.ticket_id",
             name="fk_tickets_incident_detail",
@@ -74,13 +85,20 @@ class Ticket(Base):
             initially="DEFERRED",
             use_alter=True,
         ),
-        primary_key=True,
-        default=uuid4,
+        Computed("CASE WHEN kind = 'incident' THEN id END", persisted=True),
+    )
+    service_request_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "desk.service_requests.ticket_id",
+            name="fk_tickets_service_request",
+            deferrable=True,
+            initially="DEFERRED",
+            use_alter=True,
+        ),
+        Computed("CASE WHEN kind = 'service_request' THEN id END", persisted=True),
     )
     kind: Mapped[str] = mapped_column(Text, server_default=text("'incident'"))
-    reference: Mapped[str] = mapped_column(
-        Text, server_default=text("desk.next_incident_reference()")
-    )
+    reference: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     requester_id: Mapped[UUID] = mapped_column(ForeignKey("desk.users.id"))
     queue_id: Mapped[UUID] = mapped_column(ForeignKey("desk.support_queues.id"))
     summary: Mapped[str] = mapped_column(Text)
@@ -100,12 +118,26 @@ class IncidentDetail(Base):
         CheckConstraint(
             "(status = 'new' AND impact IS NULL AND urgency IS NULL AND priority IS NULL "
             "AND triaged_at IS NULL) OR "
-            "(status = 'triaged' AND impact IS NOT NULL AND urgency IS NOT NULL "
+            "(status IN ('triaged', 'assigned', 'resolved') "
+            "AND impact IS NOT NULL AND urgency IS NOT NULL "
             "AND priority IS NOT NULL AND triaged_at IS NOT NULL "
             "AND impact IN ('low', 'medium', 'high') AND urgency IN ('low', 'medium', 'high') "
             "AND priority BETWEEN 1 AND 4)",
             name="ck_incident_details_assessment",
         ),
+        CheckConstraint(
+            "(status IN ('new', 'triaged') AND assigned_to IS NULL AND assigned_at IS NULL "
+            "AND resolution_summary IS NULL AND resolved_at IS NULL) OR "
+            "(status = 'assigned' AND assigned_to IS NOT NULL AND assigned_at IS NOT NULL "
+            "AND assigned_at >= triaged_at AND resolution_summary IS NULL AND resolved_at IS NULL) "
+            "OR (status = 'resolved' AND assigned_to IS NOT NULL AND assigned_at IS NOT NULL "
+            "AND assigned_at >= triaged_at AND resolved_at IS NOT NULL "
+            "AND resolved_at >= assigned_at AND resolution_summary IS NOT NULL "
+            f"AND resolution_summary = btrim(resolution_summary, {TRIM_CHARS}) "
+            "AND char_length(resolution_summary) BETWEEN 1 AND 4000)",
+            name="ck_incident_details_lifecycle",
+        ),
+        Index("ix_incident_details_assigned_to", "assigned_to"),
         Index(
             "ix_incident_details_new_flag",
             "prompt_review",
@@ -114,10 +146,16 @@ class IncidentDetail(Base):
         ),
     )
 
-    ticket_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("desk.tickets.id"), primary_key=True)
+    ticket_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("desk.tickets.incident_id"), primary_key=True
+    )
     status: Mapped[str] = mapped_column(Text, server_default=text("'new'"))
     prompt_review: Mapped[bool] = mapped_column(server_default=text("false"))
     impact: Mapped[str | None] = mapped_column(Text)
     urgency: Mapped[str | None] = mapped_column(Text)
     priority: Mapped[int | None]
     triaged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_to: Mapped[UUID | None] = mapped_column(ForeignKey("desk.users.id"))
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_summary: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

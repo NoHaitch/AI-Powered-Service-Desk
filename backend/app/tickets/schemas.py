@@ -1,13 +1,11 @@
 """Boundary types for the accepted incident contract, independent of ORM models."""
 
-from typing import Annotated, Literal
+from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-_TRIM = (
-    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
-    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-)
+from app.tickets.domain import TICKET_WHITESPACE, Rating
 
 
 def _trim(value: object) -> object:
@@ -16,7 +14,7 @@ def _trim(value: object) -> object:
     if "\x00" in value:
         raise ValueError("Incident text contains an unsupported character.")
     value.encode("utf-8")
-    return value.strip(_TRIM)
+    return value.strip(TICKET_WHITESPACE)
 
 
 class IncidentCreate(BaseModel):
@@ -25,10 +23,24 @@ class IncidentCreate(BaseModel):
     summary: Annotated[str, Field(min_length=1, max_length=120), BeforeValidator(_trim)]
     description: Annotated[str, Field(min_length=1, max_length=4000), BeforeValidator(_trim)]
     prompt_review: bool = False
+    attachment_ids: list[Annotated[UUID, Field(strict=False)]] = Field(
+        default_factory=list, max_length=100
+    )
 
 
 class IncidentTriage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    impact: Literal["low", "medium", "high"]
-    urgency: Literal["low", "medium", "high"]
+    impact: Rating
+    urgency: Rating
+    expected_revision: Annotated[int, Field(gt=0, le=2_147_483_647)] | None = None
+
+
+class IncidentClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    expected_revision: Annotated[int, Field(gt=0, le=2_147_483_647)]
+
+
+class IncidentResolution(IncidentClaim):
+    summary: Annotated[str, Field(min_length=1, max_length=4000), BeforeValidator(_trim)]

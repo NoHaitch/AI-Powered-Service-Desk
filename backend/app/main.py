@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
+from anyio import CapacityLimiter
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -14,16 +15,26 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from app.attachments.config import AttachmentSettings
+from app.attachments.routes import router as attachment_router
+from app.attachments.service import AttachmentService
+from app.attachments.storage import LocalStorage
+from app.catalog.requests import router as service_request_router
+from app.catalog.routes import router as catalog_router
 from app.core.config import Settings, load_settings
 from app.core.database import make_engine
 from app.core.errors import error_response, http_error, validation_error
 from app.core.telemetry import configure_logging, log_request, logger
 from app.health import HealthStatus, auth_health
 from app.health import router as health_router
+from app.identity.avatar_routes import router as avatar_router
 from app.identity.limiter import Limiter, LimiterUnavailable
 from app.identity.routes import Passwords
 from app.identity.routes import router as auth_router
 from app.identity.security import BrowserSecurity
+from app.knowledge.routes import router as knowledge_router
+from app.tickets.dashboard import router as dashboard_router
+from app.tickets.dashboard import workspace_router
 from app.tickets.routes import router as tickets_router
 
 
@@ -58,6 +69,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.probe_timeout_seconds = config.probe_timeout_seconds
             app.state.settings = config
             if security is not None:
+                attachments = AttachmentSettings()
+                app.state.attachments = AttachmentService(
+                    attachments, LocalStorage(attachments.root, attachments.min_free_bytes)
+                )
+                app.state.attachment_upload_slots = CapacityLimiter(4)
+                app.state.avatar_upload_slots = CapacityLimiter(4)
+                app.state.attachment_download_slots = CapacityLimiter(8)
                 app.state.browser_security = security
                 app.state.passwords = Passwords(config.auth_hash_workers)
                 app.state.auth_limiter = Limiter(
@@ -81,7 +99,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     if security is not None:
         app.include_router(auth_router)
+        app.include_router(avatar_router)
         app.include_router(tickets_router)
+        app.include_router(dashboard_router)
+        app.include_router(workspace_router)
+        app.include_router(attachment_router)
+        app.include_router(knowledge_router)
+        app.include_router(catalog_router)
+        app.include_router(service_request_router)
         app.add_api_route(
             "/api/health/auth", auth_health, response_model=HealthStatus, tags=["Health"]
         )

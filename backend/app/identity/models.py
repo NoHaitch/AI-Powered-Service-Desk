@@ -142,3 +142,15 @@ class AuthLimiterState(Base):
     generation: Mapped[UUID]
     recover_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserAvatar(Base):
+    __tablename__ = "user_avatars"
+    __table_args__ = (
+        CheckConstraint("octet_length(image) BETWEEN 1 AND 131072", name="ck_user_avatars_size"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("desk.users.id", ondelete="CASCADE"), primary_key=True
+    )
+    image: Mapped[bytes] = mapped_column(LargeBinary)
