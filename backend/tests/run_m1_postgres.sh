@@ -48,12 +48,40 @@ for path in fresh baseline; do
 
   if [[ "$path" == baseline ]]; then
     uv run --locked alembic upgrade 0001_foundation
+    uv run --locked alembic upgrade 0007_service_catalog
+    docker exec -i "$container" psql -X -U postgres -d service_desk_test -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+INSERT INTO desk.users (id, email, display_name, password_hash, disabled_at)
+VALUES ('00000000-0000-0000-0000-000000000001', 'legacy@example.invalid',
+        'Disabled Migration Fixture', '$argon2id$synthetic-disabled', now());
+INSERT INTO desk.support_queues (id, code, name, tier)
+VALUES ('00000000-0000-0000-0000-000000000002', 'legacy-l1', 'Migration Queue', 1);
+INSERT INTO desk.tickets (id, requester_id, queue_id, summary, description)
+VALUES ('00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001',
+        '00000000-0000-0000-0000-000000000002', 'Existing ticket', 'Migration fixture');
+INSERT INTO desk.incident_details (ticket_id, status, impact, urgency, priority, triaged_at)
+VALUES ('00000000-0000-0000-0000-000000000003', 'triaged', 'low', 'high', 3, now());
+COMMIT;
+SQL
   fi
   uv run --locked alembic upgrade head
   uv run --locked alembic check
   if [[ "$path" == fresh ]]; then
     uv run --locked alembic downgrade 0001_foundation
     uv run --locked alembic upgrade head
+  else
+    legacy=$(docker exec "$container" psql -XAt -U postgres -d service_desk_test \
+      -v ON_ERROR_STOP=1 -c "SELECT status, priority, assigned_to IS NULL, resolved_at IS NULL
+      FROM desk.incident_details WHERE ticket_id='00000000-0000-0000-0000-000000000003'")
+    [[ "$legacy" == 'triaged|3|t|t' ]]
+    docker exec -i "$container" psql -X -U postgres -d service_desk_test -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM desk.incident_details WHERE ticket_id='00000000-0000-0000-0000-000000000003';
+DELETE FROM desk.tickets WHERE id='00000000-0000-0000-0000-000000000003';
+DELETE FROM desk.support_queues WHERE id='00000000-0000-0000-0000-000000000002';
+DELETE FROM desk.users WHERE id='00000000-0000-0000-0000-000000000001';
+COMMIT;
+SQL
   fi
 
   uv run --locked python -c 'import json; from app.seed import PERSONAS; print(json.dumps(
@@ -72,5 +100,5 @@ for path in fresh baseline; do
     printf 'Downgrade accepted a populated database.\n' >&2
     exit 1
   fi
-  grep -Eq 'Downgrade requires an empty (M1|attachment) schema' "$scratch/downgrade.log"
+  grep -Fq 'Incident assignment history requires a forward migration' "$scratch/downgrade.log"
 done

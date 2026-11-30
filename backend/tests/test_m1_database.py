@@ -166,14 +166,16 @@ def test_ticket_requires_exactly_one_detail_and_valid_assessment(
 def test_identity_and_membership_constraints(pg: dict[str, str | int], seeded: None) -> None:
     with pytest.raises(errors.CheckViolation), connect(pg, "migrator") as conn:
         conn.execute(
-            "INSERT INTO desk.users(id,username,display_name,password_hash) "
-            "SELECT %s,'MAYA','Other user',password_hash FROM desk.users WHERE username='maya'",
+            "INSERT INTO desk.users(id,username,email,display_name,password_hash) "
+            "SELECT %s,'MAYA','other@example.com','Other user',password_hash "
+            "FROM desk.users WHERE username='maya'",
             (uuid4(),),
         )
     with pytest.raises(errors.UniqueViolation), connect(pg, "migrator") as conn:
         conn.execute(
-            "INSERT INTO desk.users(id,username,display_name,password_hash) "
-            "SELECT %s,'maya','Other user',password_hash FROM desk.users WHERE username='maya'",
+            "INSERT INTO desk.users(id,username,email,display_name,password_hash) "
+            "SELECT %s,'maya','other@example.com','Other user',password_hash "
+            "FROM desk.users WHERE username='maya'",
             (uuid4(),),
         )
     with pytest.raises(errors.UniqueViolation), connect(pg, "migrator") as conn:
@@ -439,3 +441,187 @@ def test_attachment_pending_quota_serializes_reservations(
             assert sorted(job.result() for job in jobs) == [False, True]
     finally:
         engine.dispose()
+
+
+def test_registration_function_grants_employee_and_respects_rollback(
+    pg: dict[str, str | int],
+) -> None:
+    email = f"employee-{uuid4().hex}@example.com"
+    hashed = PasswordHash.recommended().hash("Synthetic signup password")
+    with connect(pg) as conn:
+        row = conn.execute(
+            "SELECT desk.register_employee_by_email(%s, %s, %s)", (email, "New Employee", hashed)
+        ).fetchone()
+        assert row and row[0]
+        assert conn.execute(
+            "SELECT r.code FROM desk.user_roles ur JOIN desk.roles r ON ur.role_id=r.id "
+            "WHERE ur.user_id=%s",
+            (row[0],),
+        ).fetchall() == [("employee",)]
+        conn.rollback()
+    with connect(pg) as conn:
+        assert conn.execute("SELECT id FROM desk.users WHERE email=%s", (email,)).fetchone() is None
+    with pytest.raises(errors.InsufficientPrivilege), connect(pg) as conn:
+        conn.execute(
+            "INSERT INTO desk.users (id, email, display_name, password_hash) VALUES (%s,%s,%s,%s)",
+            (uuid4(), email, "New Employee", hashed),
+        )
+
+
+def test_knowledge_import_preserves_revisions(pg: dict[str, str | int], tmp_path: Path) -> None:
+    from app.knowledge.import_corpus import CORPUS, import_corpus
+    from app.knowledge.models import Article, Revision
+
+    engine = create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            username="desk_migrator",
+            host="127.0.0.1",
+            port=int(pg["port"]),
+            database="service_desk_test",
+            password=os.environ["DESK_M1_TEST_MIGRATOR"],
+        ),
+        hide_parameters=True,
+    )
+    source = tmp_path / "vpn-reconnect.md"
+    original = (CORPUS / source.name).read_text()
+    source.write_text(original)
+    try:
+        with Session(engine) as session:
+            assert import_corpus(session, tmp_path) == 1
+            assert import_corpus(session, tmp_path) == 0
+            article = session.scalar(select(Article).where(Article.slug == "vpn-reconnect"))
+            assert article is not None
+            source.write_text(original + "\n## Additional checks\n\nInspect the connection.\n")
+            assert import_corpus(session, tmp_path) == 1
+            revisions = session.scalars(
+                select(Revision).where(Revision.article_id == article.id).order_by(Revision.number)
+            ).all()
+            assert [revision.number for revision in revisions] == [1, 2]
+            assert revisions[0].source_sha256 != revisions[1].source_sha256
+            assert revisions[1].category == "Connectivity"
+        with pytest.raises(errors.InsufficientPrivilege), connect(pg) as conn:
+            conn.execute("UPDATE desk.knowledge_articles SET published=false")
+    finally:
+        engine.dispose()
+
+
+def test_catalog_import_is_repeatable_and_versions_form_changes(
+    pg: dict[str, str | int],
+    tmp_path: Path,
+) -> None:
+    from app.catalog.import_catalog import SOURCE, import_catalog
+    from app.catalog.models import CatalogForm, CatalogService
+
+    engine = create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            username="desk_migrator",
+            host="127.0.0.1",
+            port=int(pg["port"]),
+            database="service_desk_test",
+            password=os.environ["DESK_M1_TEST_MIGRATOR"],
+        ),
+        hide_parameters=True,
+    )
+    source = tmp_path / "services.json"
+    original = SOURCE.read_text()
+    source.write_text(original)
+    try:
+        with Session(engine) as session:
+            assert import_catalog(session, source) == 9
+            assert import_catalog(session, source) == 0
+            source.write_text(original.replace("Access end date", "VPN expiration date"))
+            assert import_catalog(session, source) == 1
+            forms = session.scalars(
+                select(CatalogForm)
+                .where(
+                    CatalogForm.service_slug == "vpn-access",
+                )
+                .order_by(CatalogForm.version)
+            ).all()
+            assert [form.version for form in forms] == [1, 2]
+            assert forms[0].definition["properties"]["endDate"]["title"] == "Access end date"
+            assert forms[1].definition["properties"]["endDate"]["title"] == "VPN expiration date"
+            service = session.get(CatalogService, "vpn-access")
+            assert service is not None and service.processing_estimate == "2–4 business days"
+        with pytest.raises(errors.InsufficientPrivilege), connect(pg) as conn:
+            conn.execute("UPDATE desk.catalog_services SET published=false")
+    finally:
+        engine.dispose()
+
+
+def test_incident_lifecycle_database_constraints(pg: dict[str, str | int], ticket: UUID) -> None:
+    with pytest.raises(errors.CheckViolation), connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET assigned_to=%s WHERE ticket_id=%s",
+            (seed_id("user:alex"), ticket),
+        )
+    with connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET status='triaged', impact='low', urgency='high', "
+            "priority=3, triaged_at=now() WHERE ticket_id=%s",
+            (ticket,),
+        )
+    with pytest.raises(errors.CheckViolation), connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET status='assigned', assigned_to=%s, "
+            "assigned_at=triaged_at - interval '1 second' WHERE ticket_id=%s",
+            (seed_id("user:alex"), ticket),
+        )
+    with pytest.raises(errors.ForeignKeyViolation), connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET status='assigned', assigned_to=%s, "
+            "assigned_at=triaged_at WHERE ticket_id=%s",
+            (uuid4(), ticket),
+        )
+    with connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET status='assigned', assigned_to=%s, "
+            "assigned_at=triaged_at WHERE ticket_id=%s",
+            (seed_id("user:alex"), ticket),
+        )
+    with pytest.raises(errors.CheckViolation), connect(pg) as conn:
+        conn.execute(
+            "UPDATE desk.incident_details SET status='resolved', resolved_at=assigned_at, "
+            "resolution_summary='   ' WHERE ticket_id=%s",
+            (ticket,),
+        )
+    with pytest.raises(errors.CheckViolation), connect(pg) as conn:
+        conn.execute(
+            "INSERT INTO desk.incident_audit_events "
+            "(id,ticket_id,actor_id,request_id,action,prior_status,resulting_status) VALUES "
+            "(%s,%s,%s,%s,'resolved','triaged','resolved')",
+            (uuid4(), ticket, seed_id("user:alex"), uuid4()),
+        )
+
+
+def test_service_request_requires_matching_subtype(pg: dict[str, str | int], seeded: None) -> None:
+    root_sql = (
+        "INSERT INTO desk.tickets (id, kind, requester_id, queue_id, summary, description) "
+        "SELECT %s, 'service_request', %s, id, 'Service test', 'Verification' "
+        "FROM desk.support_queues WHERE code='fulfillment' RETURNING reference"
+    )
+    key = uuid4()
+    with pytest.raises(errors.ForeignKeyViolation), connect(pg) as conn:
+        row = conn.execute(root_sql, (key, seed_id("user:maya"))).fetchone()
+        assert row is not None and row[0].startswith("REQ-")
+    with pytest.raises(errors.ForeignKeyViolation), connect(pg) as conn:
+        conn.execute(root_sql, (key, seed_id("user:maya")))
+        conn.execute("INSERT INTO desk.incident_details (ticket_id) VALUES (%s)", (key,))
+    with pytest.raises(errors.InsufficientPrivilege), connect(pg) as conn:
+        conn.execute("SELECT * FROM desk.service_request_submissions")
+
+
+def test_profile_photo_database_limits(pg: dict[str, str | int], seeded: None) -> None:
+    user = seed_id("user:maya")
+    with pytest.raises(errors.CheckViolation), connect(pg) as conn:
+        conn.execute("INSERT INTO desk.user_avatars VALUES (%s, %s)", (user, bytes(131_073)))
+    with pytest.raises(errors.ForeignKeyViolation), connect(pg) as conn:
+        conn.execute("INSERT INTO desk.user_avatars VALUES (%s, %s)", (uuid4(), b"sample"))
+    with connect(pg) as conn:
+        conn.execute("INSERT INTO desk.user_avatars VALUES (%s, %s)", (user, b"sample"))
+        assert conn.execute(
+            "SELECT image FROM desk.user_avatars WHERE user_id=%s", (user,)
+        ).fetchone() == (b"sample",)
+        conn.rollback()

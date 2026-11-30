@@ -1,7 +1,8 @@
+import catalog from '../../backend/app/catalog/services.json'
 import { beforeEach, expect, test } from 'bun:test'
 
 import { personas } from '../src/features/auth/preview-personas'
-import { services, validateRequest, validateServiceFields } from '../src/features/catalog/catalog-model'
+import { type Service, validateRequest, validateServiceFields } from '../src/features/catalog/catalog-model'
 import { readRequests, submitRequest } from '../src/features/catalog/request-fixtures'
 import { readArticle, readMarkdown } from '../src/features/knowledge/knowledge-markdown'
 import { editDraft, readDraft } from '../src/features/knowledge/knowledge-preview'
@@ -20,19 +21,22 @@ beforeEach(() => {
   })
 })
 
+const services = catalog as Service[]
+const catalogIds = new Set(services.map(({ id }) => id))
+
 test('keeps a submitted request visible to its requester and out of the L1 incident queue', () => {
   expect(validateRequest('  ', 'test').errors.item).toBeTruthy()
   expect(validateRequest(' test ', 'x'.repeat(2001)).errors.justification).toBeTruthy()
   expect(submitRequest(alex, services[0], 'Schedule tool', 'Team planning')).toBeUndefined()
   const request = submitRequest(maya, services[0], '  Schedule tool ', ' Team planning ')
   expect(request?.item).toBe('Schedule tool')
-  const ticket = readTickets().find(({ id }) => id === request?.id)!
+  const ticket = readTickets(services).find(({ id }) => id === request?.id)!
   expect(ticket.status).toBe('submitted')
   expect(ticket.priority).toBeNull()
   expect(canViewTicket(ticket, maya)).toBe(true)
   expect(canViewTicket(ticket, jordan)).toBe(false)
   expect(canViewTicket(ticket, alex)).toBe(false)
-  expect(previewIntake(readTickets()).some(({ id }) => id === ticket.id)).toBe(false)
+  expect(previewIntake(readTickets(services)).some(({ id }) => id === ticket.id)).toBe(false)
 })
 
 test('requires a valid end date for temporary VPN requests and retains submitted service details', () => {
@@ -59,7 +63,7 @@ test('keeps request and reply failures from reporting success', () => {
 })
 
 test('filters conversation and history by ticket scope and staff visibility', () => {
-  const ticket = readTickets().find(({ id }) => id === 'INC-1047')!
+  const ticket = readTickets(services).find(({ id }) => id === 'INC-1047')!
   expect(saveReply(ticket.id, maya, ' I still need access. ', false)).toBe(true)
   expect(saveReply(ticket.id, alex, 'Check the synthetic groups.', true)).toBe(true)
   expect(saveReply(ticket.id, maya, 'forbidden private note', true)).toBe(false)
@@ -74,17 +78,17 @@ test('filters conversation and history by ticket scope and staff visibility', ()
 })
 
 test('shows a seeded resolution and keeps a closed conversation read-only', () => {
-  const ticket = readTickets().find(({ id }) => id === 'INC-1044')!
+  const ticket = readTickets(services).find(({ id }) => id === 'INC-1044')!
   expect(ticket.resolution?.summary).toContain('docking cable')
   expect(ticket.status).toBe('closed')
   expect(saveReply(ticket.id, maya, 'Another reply', false)).toBe(false)
 })
 
 test('loads the Markdown corpus with safe text rendering and valid catalog links', async () => {
-  const corpus = new URL('../src/features/knowledge/articles/', import.meta.url)
+  const corpus = new URL('../../backend/app/knowledge/corpus/', import.meta.url)
   const files = Array.from(new Bun.Glob('*.md').scanSync({ cwd: corpus.pathname }))
   expect(files.length).toBeGreaterThan(0)
-  const articles = await Promise.all(files.map(async (file) => readArticle(file.slice(0, -3), await Bun.file(new URL(file, corpus)).text())))
+  const articles = await Promise.all(files.map(async (file) => readArticle(file.slice(0, -3), await Bun.file(new URL(file, corpus)).text(), catalogIds)))
   expect(articles.every(({ updated }) => /^\d{4}-\d{2}-\d{2}$/.test(updated))).toBe(true)
   expect(() => readArticle('invalid-date', '---\ntitle: Test\ncategory: Test\nsummary: Test\nupdated: 2026-02-30\n---\nBody')).toThrow('Invalid article update date')
   expect(articles.filter(({ service }) => service).map(({ service }) => service).sort()).toEqual(expect.arrayContaining(['shared-drive', 'software-access']))
@@ -108,7 +112,7 @@ test('parses heading levels, unique outline anchors, and pipe tables', () => {
 })
 
 test('permits administrator knowledge drafts without changing published content', async () => {
-  const file = new URL('../src/features/knowledge/articles/vpn-reconnect.md', import.meta.url)
+  const file = new URL('../../backend/app/knowledge/corpus/vpn-reconnect.md', import.meta.url)
   const article = readArticle('vpn-reconnect', await Bun.file(file).text())
   const draft = { title: 'Draft title', body: 'Draft content' }
   expect(editDraft(alex, article, draft)).toBe(false)

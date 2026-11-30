@@ -89,6 +89,8 @@ print(json.dumps({name: secrets.token_urlsafe(24) for name, _, _ in PERSONAS}))'
 ) > "$DESK_AUTH_TEST_PASSWORD_FILE"
 "${test_stack[@]}" --profile tools run -T --rm migrate python -m app.seed --development \
   < "$DESK_AUTH_TEST_PASSWORD_FILE"
+"${test_stack[@]}" --profile tools run --rm migrate python -m app.knowledge.import_corpus
+"${test_stack[@]}" --profile tools run --rm migrate python -m app.catalog.import_catalog
 "${test_stack[@]}" up -d --wait --wait-timeout 90 backend frontend
 if [[ "${DESK_AUTH_TEST_BROWSER_ONLY:-0}" == 1 ]]; then
   (

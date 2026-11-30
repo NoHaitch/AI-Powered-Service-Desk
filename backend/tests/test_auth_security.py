@@ -8,8 +8,8 @@ from starlette.requests import Request
 
 from app.core.config import Settings
 from app.identity.security import ACCESS_COOKIE, AUDIENCE, ISSUER, BrowserSecurity, Claims
-from app.tickets.routes import PRIORITIES
-from app.tickets.schemas import IncidentCreate
+from app.tickets.domain import triage_priority
+from app.tickets.schemas import IncidentCreate, IncidentTriage
 
 
 def config(**options: object) -> Settings:
@@ -119,10 +119,29 @@ def test_access_validation_checks_algorithm_key_and_each_required_claim() -> Non
 
 def test_incident_matrix_and_input_boundaries() -> None:
     assert [
-        [PRIORITIES[impact][urgency] for urgency in ("high", "medium", "low")]
+        [triage_priority(impact, urgency) for urgency in ("high", "medium", "low")]
         for impact in ("high", "medium", "low")
     ] == [[1, 2, 3], [2, 3, 4], [3, 4, 4]]
     assert len(IncidentCreate(summary=" " + "é" * 120, description="a\nb").summary) == 120
     for summary in ("é" * 121, " ", "invalid\x00"):
         with pytest.raises(ValueError):
             IncidentCreate(summary=summary, description="valid")
+
+    for revision in (0, -1, 2_147_483_648, True, "1"):
+        with pytest.raises(ValueError):
+            IncidentTriage.model_validate(
+                {"impact": "high", "urgency": "high", "expected_revision": revision}
+            )
+
+
+def test_registration_password_requires_uppercase_and_number() -> None:
+    from pydantic import ValidationError
+
+    from app.identity.routes import Registration
+
+    for password in ("all lowercase 123", "Uppercase Without Digits", "ShortA1"):
+        with pytest.raises(ValidationError):
+            Registration(email="employee@example.com", display_name="Employee", password=password)
+    password = " Example employee 1 "
+    form = Registration(email="employee@example.com", display_name="Employee", password=password)
+    assert form.password == password

@@ -7,7 +7,7 @@ const employee: Identity = { id: 'test-user', display_name: 'Synthetic Employee'
 test('routes by server roles and provides a safe message for an unknown failure', () => {
   expect(homeForIdentity(employee)).toBe('/portal')
   expect(homeForIdentity({ ...employee, roles: ['administrator'] })).toBe('/workspace')
-  expect(errorMessage(new ApiError(401), true)).toBe('The username or password is incorrect.')
+  expect(errorMessage(new ApiError(401), true)).toBe('The sign-in details are incorrect.')
   expect(errorMessage(new Error('sensitive-details'))).not.toContain('sensitive-details')
 })
 
