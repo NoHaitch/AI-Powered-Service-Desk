@@ -8,6 +8,8 @@ A signed-in employee reports an unplanned service disruption. The employee can f
 
 The agreed defaults are a required summary and description, priority pending until L1 assessment, a shared intake queue for authorized L1 agents, and restricted staff access to raw audit records. Triage moves an incident from `New` to `Triaged` without assigning an individual agent.
 
+The later [backend lifecycle extension](../architecture/incident-lifecycle.md) lets an L1 agent claim a triaged incident and then resolve their assignment.
+
 ## Acceptance criteria
 
 | ID | Scenario | Observable result |

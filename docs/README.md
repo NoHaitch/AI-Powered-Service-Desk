@@ -6,7 +6,7 @@ See the [Git and release workflow](git-and-releases.md) for focused commits, Git
 
 See the [project roadmap](roadmap.md) for milestone status, the prioritized feature checklist, release gates, and open scope decisions.
 
-See the [accepted incident intake and L1 triage requirements](requirements/incident-intake-and-triage.md) for the first slice.
+See the [accepted incident intake and L1 triage requirements](requirements/incident-intake-and-triage.md) for the first slice. The [incident lifecycle backend contract](architecture/incident-lifecycle.md) covers L1 self-assignment and resolution.
 
 See the [local-first architecture](architecture/local-first.md) for Compose setup, HTTPS routing, and datastore boundaries.
 
@@ -33,3 +33,11 @@ Record significant decisions under `docs/decisions/` as they arise. Use a stable
 Publish commands, configuration, and demo instructions when they can be checked against the repository.
 
 See the [content and storage architecture](architecture/content-storage.md) for the private attachment foundation and proposed catalog, knowledge, and retrieval designs.
+
+See the [read-only knowledge base](architecture/knowledge-base.md) for the corpus import, article metadata, and API contract.
+
+See the [service catalog and request form contract](architecture/service-catalog.md) for the reviewed import, employee submission, and tracking API. The [employee intake decision](decisions/0011-employee-service-request-intake.md) records the version, fulfillment queue, and retention policies.
+
+See [profile photos](architecture/profile-photos.md) for account uploads, scoped ticket display, and the storage decision.
+
+See [workspace statistics scope](decisions/0013-workspace-statistics-scope.md) for reviewer and administrator dashboards.

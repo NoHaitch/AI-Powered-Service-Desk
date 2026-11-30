@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Frontend container | Client-rendered React, Vite, and TypeScript UI, built with Bun. | Same-origin HTTPS. Vite proxies API calls in development. Nginx is the preferred local release server and API reverse proxy. |
 | Python/FastAPI container | One modular backend owns authorization, ticket and knowledge rules, audit writes, and data access. | HTTP API to the frontend and a private database connection. Compose service names are internal to the container network. |
-| PostgreSQL container | Authoritative storage for incidents, users and role mappings, audit events, and later knowledge metadata. | Reachable by the backend on the Compose network. Use a named volume, versioned migrations, and documented backup and restore. |
+| PostgreSQL container | Authoritative storage for incidents, users and role mappings, audits, knowledge articles, and versioned service catalog forms. | Reachable by the backend on the Compose network. Use a named volume, versioned migrations, and documented backup and restore. |
 | Redis container | M1 authentication rate limiting. Caching and optional revocation acceleration are deferred until justified. | Private to FastAPI on the Compose network. Limiter outage blocks login and refresh while unaffected routes remain available. PostgreSQL remains authoritative. |
 | Independent ML inference container (later) | Self-host a versioned classifier and return advisory predictions. | An internal HTTP call from FastAPI with a timeout and manual fallback. The inference service does not need direct access to the application database. |
 
@@ -27,6 +27,8 @@ mkcert -install
 python scripts/setup_local.py
 docker compose up -d --wait postgres redis
 docker compose --profile tools run --rm --build migrate
+docker compose --profile tools run --rm migrate python -m app.knowledge.import_corpus
+docker compose --profile tools run --rm migrate python -m app.catalog.import_catalog
 docker compose up -d --build --wait
 ```
 
@@ -39,6 +41,18 @@ The named PostgreSQL volume retains durable data. PostgreSQL bootstrap runs only
 To prepare an encrypted PostgreSQL backup, stream `docker compose exec -T postgres pg_dump -U postgres -d service_desk -Fc` to approved authenticated encryption tooling and store the encrypted output with restricted access. Keep the recovery key separately from the backup. Coordinate PostgreSQL and attachment backups, verify restore on an isolated instance, and follow the [database standards](../../.agents/rules/DATABASE_STANDARDS.md) and [content storage recovery process](content-storage.md).
 
 ## Verification record
+
+- Employee service request intake passed 37 PostgreSQL checks per migration path, 25 HTTPS Python checks, and seven Chromium journeys. The seeded local stack reached `0009_service_requests` and passed the catalog form and My Tickets smoke check. [Service request verification](service-catalog.md#verification)
+
+- Incident report attachments passed 36 PostgreSQL checks per migration path, 24 Python checks through Nginx HTTPS, and seven Chromium journeys on each of Nginx and Vite HTTPS. The API verified downloads after a backend container recreation. The rebuilt seeded local project passed dependency health checks, Chromium sign-in and staging above 32 KiB, and staged-file removal. [Attachment verification](content-storage.md#verification-commands)
+
+- The isolated incident lifecycle upgrade preserved a previously triaged incident. Both PostgreSQL paths passed 36 tests each. The HTTPS suite passed 23 Python checks and six Chromium regression journeys. [Incident lifecycle verification](incident-lifecycle.md#verification)
+
+- The seeded development stack reached `0007_service_catalog`. Repeat imports added zero versions. The live API and Chromium verified the nine-service catalog and VPN form. The isolated HTTPS suite passed 22 Python checks and six Chromium journeys. The fresh and baseline-upgrade PostgreSQL suites each passed 35 checks. [Catalog verification](service-catalog.md#verification)
+
+- The seeded development stack reached `0006_knowledge`. The corpus import created 18 revisions and a second run created zero. Live HTTPS and Chromium verified employee access, dates, categories, pagination, body search, and the article outline.
+
+- The seeded development stack was rebuilt and upgraded to `0005_email_identity`; the migration retained the existing accounts. Live HTTPS verified employee and administrator email sign-in, administrator username fallback, and employee username denial. Chromium verified the signup email field and password rules. The isolated HTTPS suite passed 20 Python checks and four Chromium journeys. The fresh and baseline-upgrade PostgreSQL suites each passed 33 checks.
 
 - PostgreSQL 17.12 and Redis 8.8.0 reported healthy. PostgreSQL readiness and authenticated Redis health passed through the loopback HTTPS entry point. Only the frontend publishes a host port.
 - The isolated development database contains 12 accounts, including two disabled accounts. PostgreSQL container recreation preserved all 12 accounts and Alembic revision `0003_private_attachments`. A separately provisioned real login returned the seeded identity, could read its incidents, and signed out successfully.
@@ -55,7 +69,7 @@ See the [persistence and cache decision](../decisions/0001-postgresql-and-redis.
 - **Firebase Auth and Firestore** can reduce managed-service operations and support local development with emulators. Firebase documents that its emulators are intended for development and testing. Using them as the reference self-hosted deployment would leave a gap between local operation and a production-ready setup.
 - **SQLite** is a viable embedded alternative for a smaller demonstration. It would remove the separate database tier. A single file is simple to operate, while multiple concurrent writers and the intended client-server deployment make PostgreSQL a stronger fit here.
 
-Keep knowledge files on local storage behind the backend when knowledge management arrives. Treat vector indexes as a later retrieval concern and keep ticket and authorization records in the authoritative database.
+The backend serves published Markdown revisions and catalog forms from PostgreSQL. The private storage volume is available for future uploads. Vector indexes remain a later retrieval concern. See the [content storage strategy](content-storage.md).
 
 The [PostgreSQL integration design](postgresql-integration.md) covers the accepted driver, session lifecycle, migrations, and verification. Runtime and migration database privileges are separate.
 

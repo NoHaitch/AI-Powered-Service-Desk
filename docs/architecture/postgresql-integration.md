@@ -23,7 +23,7 @@ Application operations own explicit transaction boundaries. Commit a mutation be
 ## M0 policy and M1 verification
 
 1. Pin supported library versions and verify the container build during M1.
-2. Implement the accepted [M0 data contract](m0-authentication-design.md#postgresql-data-contract), including normalized username uniqueness, constrained incident fields, and restricted deletion.
+2. Implement the accepted [M0 data contract](m0-authentication-design.md#postgresql-data-contract), including normalized email uniqueness, constrained incident fields, and restricted deletion.
 3. Validate migration from empty and upgrade with representative data on PostgreSQL. Exercise simultaneous triage and refresh, rollback and audit atomicity, restricted runtime grants, pool release on failure, and the separate seed flow. Treat query and pool tuning as measurement work.
 
 ## References

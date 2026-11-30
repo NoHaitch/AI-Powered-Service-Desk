@@ -51,8 +51,9 @@ Hosted deployment remains optional (M6).
 - [x] Build both frontend targets and the API with [Compose](architecture/local-first.md#run-the-local-stack). Verify the datastore probes over HTTPS and preserve seeded accounts and the migration revision across PostgreSQL container recreation. [Verification](architecture/local-first.md#verification-record)
 - [x] Implement the [M1 PostgreSQL schema](architecture/database-schema.md) for identity, queue membership, shared ticket identity, incident details, refresh lineage, and restricted audits. Verify fresh migration, baseline upgrade, constraints, concurrency, and role permissions on isolated PostgreSQL.
 - [x] Provide a documented [database seed command](architecture/database-schema.md#migration-and-local-seed-workflow) after migrations. Verify it on fresh PostgreSQL and confirm reruns preserve existing synthetic credentials and edits.
-- [x] Verify the [private attachment foundation](architecture/content-storage.md#attachment-foundation) with PostgreSQL metadata and the local storage provider. Attachment APIs and frontend integration remain a follow-up increment after verified incident authorization.
+- [x] Verify the [private attachment foundation](architecture/content-storage.md#attachment-foundation) with PostgreSQL metadata and the local storage provider. The existing storage schema supports the incident report attachment flow.
 - [x] Implement database-backed sign-in, strict refresh rotation, logout, protected navigation, read-only profiles, and current server-side role and queue authorization. Verify Redis limits, concurrency, expiry, recovery, fail-closed `503` behavior, and transactional audits. Operational logs and readiness provide bounded health and outcome signals. [Verification](architecture/local-first.md#verification-record)
+- [x] Verify [email-based visitor self-registration](architecture/m1-authentication.md#self-service-registration) through HTTPS with a restricted employee role, duplicate protection, audit, and throttling.
 - [x] Verify the live employee intake and tracking flow, L1 queue filtering and triage, denied access, and transactional audit records with real PostgreSQL, Redis, and Chromium through local HTTPS. [Verification](architecture/local-first.md#verification-record)
 
 **Completion gate.** A local setup can run the slice without paid services. Tests demonstrate successful intake and triage, denied cross-user access, invalid input handling, and a correct audit record.
@@ -63,7 +64,13 @@ Agree on the remaining lifecycle, escalation, priority overrides, and SLA polici
 
 Frontend preview evidence is available for catalog intake, employee tracking, ticket conversations, staff notes, assignments and resolution views, and profile preferences. See [pending workflow decisions](architecture/frontend-experience.md#workflow-decisions-pending). M2 delivery is tracked by the full-stack checklist below.
 
-- [ ] Support incidents and service requests, including assignment, pending work, resolution, closure, and reopening with history. Review the [versioned catalog form proposal](architecture/content-storage.md#data-ownership) before implementing dynamic forms.
+- [x] Verify early [backend catalog and versioned form delivery](architecture/service-catalog.md).
+- [x] Verify optional [incident report attachments](architecture/content-storage.md#incident-report-attachments) through the live form and protected incident downloads.
+- [x] Verify the backend [L1 self-assignment and resolution API](architecture/incident-lifecycle.md).
+- [x] Verify [employee service request submission and tracking](architecture/service-catalog.md#api), including optional attachments.
+- [x] Verify [private profile photos](architecture/profile-photos.md) on accounts and ticket details.
+- [x] Verify the [workspace overview](architecture/frontend-experience.md#workspace-overview) with scoped reviewer and administrator totals.
+- [ ] Add staff fulfillment for service requests and the remaining incident and request lifecycle, including pending work, closure, and reopening with history.
 - [ ] Add role and user administration, L1–L3 queues and routing, escalation, direct specialist routing, reassignment and de-escalation, with reasons and preserved handoff history.
 - [ ] Calculate P1–P4 priority from an impact and urgency matrix, independent of support tier. Record authorized overrides and reasons.
 - [ ] Add configurable response and resolution SLA targets, calendars, time zone, pause and breach behavior, and visible deadlines. Preserve elapsed time correctly across escalation.
@@ -73,8 +80,9 @@ Frontend preview evidence is available for catalog intake, employee tracking, ti
 
 ## M3 Knowledge and grounded assistance
 
-The [frontend preview](architecture/frontend-experience.md) includes searchable synthetic articles and administrator drafts. Publishing, access management, and ingestion remain part of M3.
+The approved early [read-only knowledge catalog](architecture/knowledge-base.md) serves the sample corpus through the backend. Editorial workflows, broader access management, and ingestion remain part of M3.
 
+- [x] Import the 18 Markdown articles as [published revisions](architecture/knowledge-base.md) and serve employee search and details from PostgreSQL.
 - [ ] **Functional MVP.** Let administrators upload, version, and manage access to PDF, Markdown, and plain-text knowledge documents. Track source metadata and ingestion status. Verify safe parsing, repeatable ingestion, and replacement and deletion behavior. Use the [proposed content model and retrieval boundaries](architecture/content-storage.md#future-domain-links-and-retrieval-boundaries) for review.
 - [ ] **AI-powered MVP.** Compare keyword, vector-based semantic, and hybrid retrieval using a reviewed dataset and identical access rules. Evaluate fusion against the baselines and record relevance and latency results.
 - [ ] **Planned AI.** Add citation-backed employee answers and support troubleshooting, similar-incident search, and evidence-backed resolution suggestions. Handle insufficient evidence, invalid output, and provider failure gracefully. Use a mock provider for routine tests and a clearly labeled demo mode.

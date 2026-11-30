@@ -1,6 +1,6 @@
 # FastAPI backend
 
-The M1 backend authenticates provisioned users, rotates refresh credentials, and authorizes incident intake, tracking, and L1 triage. PostgreSQL owns identity, session lineage, incidents, and audits. Redis enforces authentication limits. See the [browser API contract](../docs/architecture/m0-authentication-design.md#api-contract).
+The M1 backend authenticates provisioned users, rotates refresh credentials, and authorizes incident intake, tracking, and L1 triage. The [incident lifecycle API](../docs/architecture/incident-lifecycle.md) adds assignee-only resolution after L1 self-assignment. PostgreSQL owns identity, session lineage, incidents, and audits. Redis enforces authentication limits. See the [browser API contract](../docs/architecture/m0-authentication-design.md#api-contract).
 
 ## Local checks
 
@@ -29,12 +29,17 @@ Liveness and dependency error responses work without connected stores. Swagger i
 
 ## API and persistence
 
+Visitors can create an employee account via `POST /api/v1/auth/register` after applying revision `0005_email_identity`. See the [registration contract](../docs/architecture/m1-authentication.md#self-service-registration).
+
 | Route | Behavior |
 | --- | --- |
 | `GET /api/health/live` | Process liveness. Independent of both datastores. |
 | `GET /api/health/ready` | Bounded PostgreSQL query using runtime credentials. |
 | `GET /api/health/redis` | Bounded Redis `PING` using restricted ACL credentials. Limiter behavior will require a separate write and state check. |
 | `GET /api/docs`, `GET /api/openapi.json` | Opt-in Swagger UI and its generated OpenAPI contract, with assets served at the same origin. |
+| `GET /api/v1/catalog`, `GET /api/v1/catalog/{slug}` | Employee-only published service summaries, detailed service guidance, and the latest versioned form schema. [Catalog API and import](../docs/architecture/service-catalog.md) |
+| `POST /api/v1/service-requests`, `GET /api/v1/service-requests`, `GET /api/v1/service-requests/{id}` | Submit the current catalog form and track employee-owned requests. [Submission and tracking contract](../docs/architecture/service-catalog.md#api) |
+| `GET /api/v1/workspace/ticket-summary` | Current L1 reviewers receive queue aggregates. Administrators receive organization-wide aggregates. [Workspace scopes](../docs/architecture/frontend-experience.md#workspace-overview) |
 
 Successful health responses have `{"status":"ok"}`. Dependency failures return `503`. Errors have `code`, `message`, and `request_id`. The same server-generated ID appears in `X-Request-ID` and operational logs. JSON logs include the service, event, outcome, and applicable route template, status, duration, and safe error class. They omit actual URLs, headers, cookies, query values, and raw exceptions.
 
@@ -56,7 +61,7 @@ All values use the `DESK_` prefix. Invalid types, empty required secrets, and va
 
 Revisit pool and probe budgets after representative measurements. The [PostgreSQL design](../docs/architecture/postgresql-integration.md) records the accepted transaction boundaries.
 
-Revision `0003_private_attachments` adds the [local storage foundation](../docs/architecture/content-storage.md). The provider is testable independently of the HTTP layer. Attachment routes remain gated on live authorization.
+Revision `0003_private_attachments` adds the [local storage foundation](../docs/architecture/content-storage.md). The provider is testable independently of the HTTP layer. The [incident attachment API](../docs/architecture/content-storage.md#incident-report-attachments) uses current incident permissions, bounded employee staging, and verified private downloads.
 
 ### Authentication configuration
 

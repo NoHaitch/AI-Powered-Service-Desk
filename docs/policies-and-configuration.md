@@ -5,8 +5,12 @@ Use this page as the index for policies across the backend, frontend, and suppor
 | Area | Policy or setting | Status and reference |
 | --- | --- | --- |
 | Ticketing | Intake field limits, triage priority, and urgent-report handling | Accepted in the [incident requirements](requirements/incident-intake-and-triage.md). |
+| Incident lifecycle | L1 self-assignment and assignee-only resolution | Accepted in the [incident lifecycle ADR](decisions/0010-l1-incident-assignment-and-resolution.md). |
+| Incident attachments | Private volume, allowed types, staging expiry, and quotas | [Attachment limits and lifecycle](architecture/content-storage.md#attachment-foundation). |
+| Service requests | Separate fulfillment queue, latest-version submission, and ticket-lifetime answer retention | [Employee intake decision](decisions/0011-employee-service-request-intake.md). |
 | Authentication | Stateless access verification, access lifetime, refresh inactivity and absolute limits, rotation and reuse detection | Accepted in the [authentication decision](decisions/0003-stateless-access-and-refresh-rotation.md). |
 | Auth deployment | Trusted proxy peer, private runtime keys, and rotation | [M1 authentication operations](architecture/m1-authentication.md). |
+| Registration | Employee-only email signup, password policy, origin validation, and Redis admission | [Registration contract](architecture/m1-authentication.md#self-service-registration). |
 | Authentication safeguards | Live checks on sensitive operations and five-minute single-use reauthentication for credential or privilege changes | Accepted in the [authentication decision](decisions/0003-stateless-access-and-refresh-rotation.md). |
 | Redis controls | M1 login and refresh throttling, account-wide alert, counter expiry, and configurable recovery with `503` on unavailability | Accepted [initial limiter defaults](architecture/m0-authentication-design.md#configurable-limiter-defaults). |
 | Login and record lifecycle | Normalized local usernames, configurable 90-day auth and security audit retention, incident history retention, restricted deletion, and revocation triggers | [Accepted in M0](architecture/m0-authentication-design.md#login-and-record-lifecycle-policy). |

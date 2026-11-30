@@ -19,3 +19,7 @@
 ## Consequences
 
 Operational changes to proxy addresses or origins require matching Compose and API configuration. Key rotation and Redis recovery follow the [M1 authentication operations guide](../architecture/m1-authentication.md). Revocation immediately stops the refresh family. Already-issued access tokens remain usable on eligible routes until expiry, subject to current account and resource authorization.
+
+Employee self-service registration extends the original provisioning model. The [registration contract](../architecture/m1-authentication.md#self-service-registration) records the employee-only grant, rate limits, and local deployment boundary.
+
+Email is the sign-in identifier for employees and agents. Administrators retain the existing username option. The [email migration contract](../architecture/m1-authentication.md#email-sign-in-and-migration) records how existing identities are carried forward.

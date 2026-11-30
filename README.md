@@ -38,7 +38,7 @@ AI-Powered Service Desk is a local-first IT service management application in de
 
 ## Features
 
-**Current status:** Provisioned accounts sign in through local HTTPS. Employees can submit and track their own incidents, and agents with explicit L1 queue access can triage reports. The service catalog and knowledge base display sample content. Service request submission, conversations, and account administration remain planned.
+**Current status:** Visitors can create employee accounts and sign in by email through local HTTPS. Administrators may also use their username. Employees can submit and track their own incidents with [optional private attachments](docs/architecture/content-storage.md#incident-report-attachments), and agents with explicit L1 queue access can triage reports. The backend also supports [L1 self-assignment and resolution](docs/architecture/incident-lifecycle.md). The service catalog and knowledge base display sample content. Employees can submit [service requests](docs/architecture/service-catalog.md#api) with optional attachments and track them under My Tickets. Staff fulfillment, conversations, and account administration remain planned.
 
 The backend foundation includes health endpoints, local Swagger UI, PostgreSQL and Redis clients, and an Alembic-managed M1 [database schema](docs/architecture/database-schema.md) with a separate synthetic seed command. PostgreSQL and Redis passed Docker health checks and authenticated probes. See the [local stack verification record](docs/architecture/local-first.md#verification-record) for local HTTPS, application, and database test results.
 
@@ -47,6 +47,10 @@ The backend foundation includes health endpoints, local Swagger UI, PostgreSQL a
 | Functional MVP | Incident and service request workflows, role-based access, L1–L3 support queues, independent P1–P4 priorities, SLA tracking, audit history, and basic knowledge management. |
 | AI-powered MVP | Grounded troubleshooting and answers with source citations using hybrid retrieval and an LLM. |
 | Advanced AI | ML-assisted routing with self-hosted inference, MCP integration, and controlled, audited workflows. |
+
+The [service catalog](docs/architecture/service-catalog.md) serves published service details and versioned forms from PostgreSQL.
+
+The [knowledge base](docs/architecture/knowledge-base.md) serves published Markdown revisions from PostgreSQL.
 
 ## System architecture
 
